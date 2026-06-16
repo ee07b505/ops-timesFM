@@ -1,0 +1,33 @@
+# Python
+.venv/
+dist/
+__pycache__/
+*.egg-info/
+*.pyc
+checkpoints/
+wandb/
+datasets/
+results/
+uv.lock
+development_setup.md
+debug.log
+
+# 个人 / 本地配置 / 文档（不含项目代码）
+.claude/
+docs/
+
+# 凭证 / 密钥（防止误提交）
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*credentials*
+*secret*
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

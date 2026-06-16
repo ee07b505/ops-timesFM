@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>数据中心 AIOps · TimesFM 动态阈值告警</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<style>
+  :root{
+    --bg:#0a0e14; --panel:#111722; --panel-2:#0d1320; --line:#1f2937;
+    --ink:#e7ecf3; --muted:#8a94a6; --dim:#5b6576;
+    --ok:#10b981; --warn:#f59e0b; --crit:#ef4444;
+    --upper:#ef4444;     /* dynamic upper threshold line */
+    --lower:#22c55e;     /* dynamic lower threshold line */
+    --band:rgba(34,197,94,0.07);
+    --truth:#60a5fa;     /* actual value line */
+    --now:#60a5fa;
+    --static:#f59e0b;    /* static threshold distinct from dynamic red */
+    --pred:#22c55e;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft Yahei",sans-serif}
+  body{padding:18px 22px 36px;min-height:100vh}
+
+  header.top{display:flex;align-items:center;gap:18px;padding-bottom:14px;border-bottom:1px solid var(--line);margin-bottom:16px}
+  .brand{display:flex;align-items:baseline;gap:10px}
+  .brand .logo{width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);display:inline-block;transform:translateY(1px)}
+  .brand h1{margin:0;font-size:18px;font-weight:600;letter-spacing:0.2px}
+  .brand .sub{color:var(--muted);font-size:12px}
+  .chips{margin-left:auto;display:flex;gap:10px;align-items:center}
+  .chip{background:var(--panel);border:1px solid var(--line);padding:5px 10px;border-radius:6px;font-size:12px;color:var(--muted)}
+  .chip b{color:var(--ink);font-weight:500}
+
+  .controls{display:flex;gap:18px;align-items:center;margin-bottom:16px;flex-wrap:wrap}
+  .seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{background:transparent;border:0;color:var(--muted);padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit;border-right:1px solid var(--line)}
+  .seg button:last-child{border-right:0}
+  .seg button.active{background:#1d2633;color:var(--ink)}
+  .seg button:hover:not(.active){color:var(--ink)}
+  .label{color:var(--muted);font-size:12px}
+
+  .story{background:linear-gradient(90deg,#0d1320,#111722);border:1px solid var(--line);border-left:3px solid var(--upper);
+    padding:10px 14px;border-radius:6px;font-size:13px;color:var(--ink);line-height:1.65;margin-bottom:14px}
+  .story b{color:#fca5a5}
+  .story em{color:#86efac;font-style:normal}
+
+  .legend{display:flex;flex-wrap:wrap;gap:14px 18px;padding:8px 12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:16px;font-size:12px;color:var(--muted)}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .sw{width:12px;height:12px;border-radius:2px;display:inline-block}
+  .line-sw{width:24px;height:0;display:inline-block;border-top:2px solid transparent}
+  .dash-red{border-top-style:dashed;border-top-color:var(--upper)}
+  .dash-green{border-top-style:dashed;border-top-color:var(--lower)}
+  .solid-blue{border-top-style:solid;border-top-color:var(--truth);border-top-width:2.5px}
+  .solid-gray{border-top-style:solid;border-top-color:var(--muted)}
+  .solid-amber{border-top-style:solid;border-top-color:var(--static)}
+  .pin-dot{width:10px;height:14px;background:var(--crit);-webkit-mask:radial-gradient(circle at 50% 35%, black 28%, transparent 32%) top/100% 60% no-repeat,
+                                                        linear-gradient(black, black) bottom/2px 60% no-repeat;
+           mask:radial-gradient(circle at 50% 35%, black 28%, transparent 32%) top/100% 60% no-repeat,
+                linear-gradient(black, black) bottom/2px 60% no-repeat;display:inline-block;border-radius:2px}
+
+  .grid{display:grid;grid-template-columns:1fr;gap:16px;align-items:start;transition:grid-template-columns 0.3s ease;width:100%}
+  .grid.sidebar-open{grid-template-columns:minmax(0,2.3fr) minmax(0,1fr)}
+  .grid > *{min-width:0}
+  .grid .side{display:none}
+  .grid.sidebar-open .side{display:block;animation:slideIn 0.28s ease}
+  @keyframes slideIn{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:translateX(0)}}
+  @media (max-width:1200px){.grid.sidebar-open{grid-template-columns:1fr}}
+  .panel{min-width:0;overflow:hidden}
+
+  .metrics{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .grid.sidebar-open .metrics{grid-template-columns:1fr}
+  @media (max-width:1100px){.metrics{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px 10px}
+  .panel .head{display:flex;align-items:center;gap:10px;margin-bottom:4px;flex-wrap:wrap}
+  .panel .head h2{margin:0;font-size:15px;font-weight:600}
+  .panel .head .sub{color:var(--muted);font-size:12px}
+  .panel .head .grain{margin-left:auto;padding:2px 9px;border-radius:6px;font-size:11px;background:rgba(96,165,250,0.12);border:1px solid rgba(96,165,250,0.35);color:#93c5fd;font-weight:500;letter-spacing:0.2px}
+  .panel .head .pill{padding:2px 9px;border-radius:10px;font-size:11px;border:1px solid var(--line);color:var(--muted)}
+  .panel .head .pill.ok{color:var(--ok);border-color:#134e3a}
+  .panel .head .pill.warn{color:var(--warn);border-color:#5b3d0b}
+  .panel .head .pill.crit{color:var(--crit);border-color:#5a1e1e}
+
+  .earlywarn{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:14px;
+    background:linear-gradient(90deg,rgba(245,158,11,0.10),rgba(34,197,94,0.18));
+    border:1px solid rgba(34,197,94,0.35);color:#a7f3d0;font-size:11.5px;font-weight:500}
+  .earlywarn.miss{background:linear-gradient(90deg,rgba(239,68,68,0.16),rgba(245,158,11,0.10));border-color:rgba(239,68,68,0.35);color:#fda4af}
+  .earlywarn .flash{display:inline-block;animation:flash 1.6s ease-in-out infinite}
+  @keyframes flash{0%,100%{opacity:0.55}50%{opacity:1}}
+
+  .panel .meta{font-size:12px;color:var(--muted);margin:4px 0 2px}
+  .panel .hint{font-size:11px;color:var(--dim);margin:0 0 4px;padding-left:2px;display:flex;align-items:center;gap:6px}
+  .panel .hint .pulse{width:6px;height:6px;border-radius:50%;background:var(--lower);display:inline-block;box-shadow:0 0 6px var(--lower);animation:pulse 1.8s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:0.4;transform:scale(0.85)}50%{opacity:1;transform:scale(1.15)}}
+  .chart{width:100%;height:400px;cursor:crosshair}
+
+  .side{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;position:sticky;top:12px}
+  .side h3{margin:2px 0 10px;font-size:13px;color:var(--muted);font-weight:500;letter-spacing:0.3px;text-transform:uppercase;display:flex;align-items:center;gap:8px}
+  .side .hint-mini{font-size:11px;color:var(--dim);margin:0 0 10px;padding:8px 10px;border-radius:6px;border:1px dashed var(--line);background:var(--panel-2)}
+
+  .alert{padding:10px 12px;border-radius:8px;background:var(--panel-2);margin-bottom:10px;border-left:3px solid var(--crit);display:flex;flex-direction:column;gap:4px;cursor:pointer;transition:transform 0.15s ease, background 0.15s ease}
+  .alert.warn{border-left-color:var(--warn)}
+  .alert:hover{background:#141b29;transform:translateX(1px)}
+  .alert .row1{display:flex;align-items:center;gap:8px;font-size:13px}
+  .alert .row1 .tag{padding:1px 7px;border-radius:3px;font-size:10.5px;background:rgba(239,68,68,0.12);color:var(--crit);font-weight:500;letter-spacing:0.4px}
+  .alert.warn .row1 .tag{background:rgba(245,158,11,0.12);color:var(--warn)}
+  .alert .row1 .t{color:var(--muted);font-family:"Consolas","Menlo",monospace;font-size:12px;margin-left:auto}
+  .alert .row2{font-size:12.5px;color:var(--ink);line-height:1.5}
+  .alert .row3{font-size:12px;color:var(--lower);padding-top:4px;border-top:1px dashed var(--line);margin-top:4px}
+  .alert .row3 b{color:#a7f3d0}
+  .none{color:var(--dim);font-size:12px;text-align:center;padding:20px 0}
+
+  /* Detail view */
+  .detail{background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:14px 16px 12px;position:relative}
+  .detail .closebtn{position:absolute;top:8px;right:10px;background:transparent;border:0;color:var(--muted);font-size:20px;line-height:1;cursor:pointer;width:24px;height:24px;border-radius:50%}
+  .detail .closebtn:hover{background:var(--line);color:var(--ink)}
+  .detail h4{margin:0 0 4px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .detail .meta{color:var(--muted);font-size:11.5px;font-family:"Consolas","Menlo",monospace;margin-bottom:10px}
+  .detail .kv{display:grid;grid-template-columns:90px 1fr;row-gap:6px;column-gap:10px;font-size:12.5px;margin-bottom:10px}
+  .detail .kv dt{color:var(--muted)}
+  .detail .kv dd{color:var(--ink);margin:0}
+  .detail .cause{margin-top:4px;padding:8px 10px;border-radius:6px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.25);color:#a7f3d0;font-size:12.5px;line-height:1.55}
+  .detail .cause b{color:#dcfce7}
+  .detail .suggest{margin-top:8px;padding:8px 10px;border-radius:6px;background:rgba(96,165,250,0.08);border:1px solid rgba(96,165,250,0.25);color:#bfdbfe;font-size:12px;line-height:1.55}
+  .detail .suggest b{color:#dbeafe}
+  .detail .back{display:inline-flex;align-items:center;gap:4px;margin-top:10px;color:var(--muted);font-size:11.5px;cursor:pointer;text-decoration:none}
+  .detail .back:hover{color:var(--ink)}
+
+  footer{margin-top:20px;color:var(--dim);font-size:11px;text-align:center}
+  footer code{background:#111722;padding:1px 6px;border-radius:4px}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <span class="logo"></span>
+    <h1>数据中心 AIOps · 动态阈值告警 (TimesFM 2.5)</h1>
+    <span class="sub">capacity × performance · zero-shot forecasting</span>
+  </div>
+  <div class="chips">
+    <span class="chip">演示环境：<b id="env-range">—</b></span>
+    <span class="chip">生成于：<b id="gen-at">—</b></span>
+  </div>
+</header>
+
+<div class="controls">
+  <span class="label">告警 debounce</span>
+  <span class="chip">连续 2 点越界</span>
+  <span class="label" style="margin-left:14px">提示</span>
+  <span class="chip">每个面板右上角标注了自身的采样粒度</span>
+</div>
+
+<div class="story">
+  <b>TimesFM 动态阈值告警</b> = 由模型吐出的 <em>上下两条基线</em>（<b style="color:var(--upper)">红虚线 = 预估上限</b> / <b style="color:var(--lower)">绿虚线 = 预估下限</b>），
+  正常值应落在两条线之间，否则告警。<br/>
+  对比传统<b style="color:var(--static)">死阈值</b>（橙实线，如 CPU &gt; 80%）：ramp 异常发生时，
+  动态阈值<em>先一步</em>捕捉到偏离，为运维争取处置窗口；而死阈值要等值真正冲到顶才触发——这段 delta 就是 <b>"预测式监控"的工程价值</b>。
+</div>
+
+<div class="legend">
+  <span><span class="line-sw solid-gray"></span>历史观测（context）</span>
+  <span><span class="line-sw solid-blue"></span>真实发生值（horizon）</span>
+  <span><span class="line-sw dash-red"></span>动态上限基线 (P90)</span>
+  <span><span class="line-sw dash-green"></span>动态下限基线 (P10)</span>
+  <span><span class="sw" style="background:var(--band);border:1px solid rgba(34,197,94,0.25)"></span>正常带（上下限之间）</span>
+  <span><span class="line-sw solid-amber"></span>传统死阈值</span>
+  <span><span class="pin-dot"></span>动态告警 pin（<b style="color:var(--ink)">点击查看详情</b>）</span>
+</div>
+
+<div class="grid">
+  <div class="metrics" id="metrics-container"></div>
+
+  <aside class="side">
+    <h3>🔔 告警面板</h3>
+    <div id="side-body"></div>
+  </aside>
+</div>
+
+<footer>
+  数据：mock CPU + mock transaction latency，10 天 × 1 分钟。模型：google/timesfm-2.5-200m-pytorch（CPU 推理）。
+  前端：ECharts 5。<code>viz/prepare_data.py</code> 生成 <code>data.json</code>，<code>viz/index.html</code> 消费之。
+</footer>
+
+<script>
+(async () => {
+  const D = await (await fetch('data.json')).json();
+  document.getElementById('gen-at').textContent = D.generated_at.replace('T', ' ');
+  const sampleG = D.metrics.cpu.granularities.m1;
+  document.getElementById('env-range').textContent =
+    `${sampleG.context_times[0].slice(0,10)} → ${sampleG.horizon_times.slice(-1)[0].slice(0,10)}`;
+
+  // ---------- Cause → suggested action ----------
+  const ACTIONS = {
+    "容量·失控进程（疑似 OOM 或死循环占核）": "立即拉取 perf/top、查 cgroup OOM killer 日志，必要时降级服务",
+    "容量·夜间卡死循环（应静默时段反而高负载）": "夜间维护窗口外不应有此负载，检查定时任务/残留进程 + dmesg",
+    "容量·服务崩溃（业务时段利用率骤降）": "核对 heartbeat、systemd/K8s 状态；CPU 降但业务在线 = 卡死；业务也掉 = 进程退出",
+    "容量·非计划凌晨活动（疑似定时任务/入侵）": "审计 cron 变更记录、最近上线的定时任务；检查登录/网络连接",
+    "性能·DB 慢查询或锁等待": "show processlist / pg_stat_activity，抓慢日志，定位长事务",
+    "性能·JVM/GC 持续停顿": "jstat/gc log，检查堆占用与 old-gen 回收频率",
+    "性能·服务无响应（请求链路断）": "上游 error rate + 健康检查；确认后端进程存活 & 端口监听",
+    "性能·凌晨异常流量导致排队": "查 ingress QPS + 限流计数；非正常流量来源溯源",
+  };
+
+  // ---------- Granularity label helper (rule strings are like "1min", "5min", "1h") ----------
+  const GRAIN_LABEL = { "1min": "1 min", "5min": "5 min", "15min": "15 min", "1h": "1 小时", "1d": "1 天" };
+
+  // ---------- Dynamically build one panel per metric ----------
+  const METRIC_ICONS = { cpu: '📊', latency: '⏱️', memory: '💾', qps: '📉' };
+  const METRIC_LABELS_LONG = { cpu: 'CPU 利用率', latency: '交易耗时 P95', memory: '内存使用率', qps: 'QPS (请求量)' };
+  const METRIC_UNITS = { cpu: '%', latency: 'ms', memory: '%', qps: '' };
+  const panelOrder = D.panel_order || Object.keys(D.metrics);
+  const charts = {};  // { metricKey: echartsInstance }
+  const container = document.getElementById('metrics-container');
+  panelOrder.forEach(key => {
+    const m = D.metrics[key];
+    if (!m) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'panel';
+    wrap.id = `panel-${key}`;
+    const rule = (m.granularities.m1 && m.granularities.m1.rule) || '?';
+    const grainTxt = GRAIN_LABEL[rule] || rule;
+    wrap.innerHTML = `
+      <div class="head">
+        <h2>${METRIC_ICONS[key] || '📈'} ${m.label}</h2>
+        <span class="sub">${m.subtitle || ''}</span>
+        <span class="grain">粒度 ${grainTxt}</span>
+        <span class="pill" id="pill-${key}">—</span>
+      </div>
+      <div class="meta" id="meta-${key}">—</div>
+      <div id="ew-${key}" style="margin:6px 0 2px"></div>
+      <div class="hint"><span class="pulse"></span>拖拽下方绿色滑块向左 ← 可拉出历史窗口 · 点击图上红色/黄色 pin 在右侧查看告警详情</div>
+      <div class="chart" id="chart-${key}"></div>`;
+    container.appendChild(wrap);
+    charts[key] = echarts.init(document.getElementById(`chart-${key}`));
+  });
+  window.addEventListener('resize', () => { Object.values(charts).forEach(c => c.resize()); });
+
+  // ---------- Chart option builder ----------
+  function optionFor(metric, gid) {
+    const m = D.metrics[metric];
+    const g = m.granularities[gid];
+    const unit = m.unit;
+    const hTimes = g.horizon_times;
+
+    const ctx = g.context_times.map((t, i) => [t, g.context_values[i]]);
+    const truth = hTimes.map((t, i) => [t, g.truth[i]]);
+    const pred  = hTimes.map((t, i) => [t, g.pred_mean[i]]);
+    const lo    = hTimes.map((t, i) => [t, g.band_lo[i]]);
+    const hi    = hTimes.map((t, i) => [t, g.band_hi[i]]);
+    const hiOffset = hTimes.map((t, i) =>
+      [t, Math.max(0, g.band_hi[i] - g.band_lo[i])]);
+
+    // Alert markPoints (clickable pin only; details shown in right sidebar to keep chart clean)
+    const markData = g.alerts.map(a => ({
+      name: 'alert:' + a.t,
+      coord: [a.t, a.observed],
+      symbol: 'pin', symbolSize: 34,
+      itemStyle: { color: a.severity === 'critical' ? '#ef4444' : '#f59e0b',
+                   borderColor: '#0a0e14', borderWidth: 2, opacity: 0.98,
+                   shadowBlur: 6,
+                   shadowColor: a.severity === 'critical' ? 'rgba(239,68,68,0.55)' : 'rgba(245,158,11,0.5)' },
+      label: { show: false },
+    }));
+    // Clickable amber pin at the static-threshold first-crossing moment
+    if (g.static_hit_t) {
+      const hitIdx = hTimes.indexOf(g.static_hit_t);
+      const hitVal = hitIdx >= 0 ? g.truth[hitIdx] : null;
+      if (hitVal !== null) {
+        markData.push({
+          name: 'static:' + g.static_hit_t,
+          coord: [g.static_hit_t, hitVal],
+          symbol: 'pin', symbolSize: 30,
+          itemStyle: { color: '#f59e0b', borderColor: '#0a0e14', borderWidth: 2, opacity: 0.95,
+                       shadowBlur: 6, shadowColor: 'rgba(245,158,11,0.5)' },
+          label: { show: false },
+        });
+      }
+    }
+
+    // Truth-series markLines: "now" vertical + static threshold horizontal + static hit vertical (if any)
+    const truthMarklines = [
+      { xAxis: g.origin_iso,
+        label: { formatter: '现在', color: '#cbd5e1', position: 'insideEndTop', fontSize: 11, fontWeight: 'bold' },
+        lineStyle: { color: '#94a3b8', width: 1.2, type: 'solid' } },
+      { yAxis: m.static_upper,
+        label: { formatter: `传统死阈值 ${m.static_upper}${unit.trim()}`, color: '#f59e0b', position: 'insideEndTop', fontSize: 10.5 },
+        lineStyle: { color: '#f59e0b', width: 1.2, type: 'solid', opacity: 0.7 } },
+    ];
+    if (g.static_hit_t) {
+      truthMarklines.push({
+        xAxis: g.static_hit_t,
+        label: { formatter: `死阈值告警\n(晚${g.early_warning_minutes}min)`, color: '#f59e0b', position: 'insideEndBottom', fontSize: 10.5, fontWeight: 'bold' },
+        lineStyle: { color: '#f59e0b', width: 1.4, type: 'solid' }
+      });
+    }
+
+    // Initial focus: horizon + same-length context lead-in (50/50)
+    const totalPts = g.context_len + g.horizon;
+    const visiblePts = g.horizon * 2;
+    const initialStart = Math.max(0, (1 - visiblePts / totalPts) * 100);
+
+    return {
+      animationDuration: 500,
+      grid: { left: 62, right: 22, top: 30, bottom: 70 },
+      tooltip: {
+        trigger: 'axis', axisPointer: { type: 'cross', label: { backgroundColor: '#1f2937' } },
+        backgroundColor: 'rgba(10,14,20,0.95)', borderColor: '#273043',
+        textStyle: { color: '#e7ecf3' },
+        valueFormatter: v => v == null ? '—' : Number(v).toFixed(2) + unit
+      },
+      dataZoom: [
+        { type: 'inside', start: initialStart, end: 100,
+          filterMode: 'none', zoomOnMouseWheel: true, moveOnMouseMove: false, moveOnMouseWheel: false },
+        { type: 'slider', start: initialStart, end: 100,
+          height: 20, bottom: 14,
+          filterMode: 'none', brushSelect: false, showDataShadow: true,
+          backgroundColor: 'rgba(13,19,32,0.6)',
+          borderColor: '#1f2937',
+          fillerColor: 'rgba(34,197,94,0.10)',
+          handleSize: '140%',
+          handleStyle: { color: '#22c55e', borderColor: '#0a0e14', shadowBlur: 4, shadowColor: 'rgba(34,197,94,0.4)' },
+          moveHandleStyle: { color: '#334155', opacity: 0.8 },
+          textStyle: { color: '#8a94a6', fontSize: 10 },
+          labelFormatter: (v, vStr) => vStr ? vStr.slice(5, 16).replace('T', ' ') : '',
+          selectedDataBackground: { lineStyle: { color: '#60a5fa', width: 1 }, areaStyle: { color: 'rgba(96,165,250,0.28)' } },
+          dataBackground: { lineStyle: { color: '#475569', width: 0.8 }, areaStyle: { color: 'rgba(71,85,105,0.35)' } }
+        }
+      ],
+      legend: { show: false },
+      xAxis: { type: 'time',
+        axisLine: { lineStyle: { color: '#334155' } },
+        axisLabel: { color: '#8a94a6', fontSize: 11 },
+        splitLine: { show: false } },
+      yAxis: { type: 'value', scale: true,
+        name: metric === 'cpu' ? 'CPU %' : 'Latency (ms)',
+        nameTextStyle: { color: '#8a94a6', fontSize: 11 },
+        axisLabel: { color: '#8a94a6', fontSize: 11 },
+        splitLine: { lineStyle: { color: 'rgba(148,163,184,0.08)' } } },
+      series: [
+        // 0) Context historical line (gray) + context-region shading
+        {
+          name: '历史观测', type: 'line', data: ctx,
+          showSymbol: false, smooth: true,
+          lineStyle: { color: '#8a94a6', width: 1 },
+          markArea: {
+            silent: true, itemStyle: { color: 'rgba(59,130,246,0.08)' },
+            data: [[{ xAxis: g.context_times[0] }, { xAxis: g.origin_iso }]]
+          }
+        },
+        // 1) Truth line (blue, bold) + horizon shading + alert pins + truth markLines
+        {
+          name: '真实发生值', type: 'line', data: truth,
+          showSymbol: false, smooth: true,
+          lineStyle: { color: '#60a5fa', width: 2.4 },
+          z: 5,
+          markArea: {
+            silent: true, itemStyle: { color: 'rgba(34,197,94,0.06)' },
+            data: [[{ xAxis: g.origin_iso }, { xAxis: hTimes[hTimes.length - 1] }]]
+          },
+          markPoint: { data: markData, silent: false, z: 10 },
+          markLine: { silent: true, symbol: 'none', data: truthMarklines }
+        },
+        // 2) Fill base (invisible stack floor = lo)
+        {
+          name: '_band_base', type: 'line', data: lo,
+          stack: 'band-' + metric + '-' + gid,
+          showSymbol: false, lineStyle: { opacity: 0 }, areaStyle: { opacity: 0 },
+          silent: true, tooltip: { show: false }
+        },
+        // 3) Fill offset (hi - lo) with subtle green tint
+        {
+          name: '正常带', type: 'line', data: hiOffset,
+          stack: 'band-' + metric + '-' + gid,
+          showSymbol: false,
+          lineStyle: { opacity: 0 },
+          areaStyle: { color: 'rgba(34,197,94,0.08)' },
+          tooltip: { show: false }
+        },
+        // 4) Predicted median — de-emphasized
+        {
+          name: '预测中位数', type: 'line', data: pred,
+          showSymbol: false, smooth: true,
+          lineStyle: { color: '#22c55e', width: 1, type: 'dashed', opacity: 0.45 }
+        },
+        // 5) Dynamic lower threshold — GREEN dashed (user-specified)
+        {
+          name: '动态下限', type: 'line', data: lo,
+          showSymbol: false, smooth: true,
+          lineStyle: { color: '#22c55e', width: 1.8, type: 'dashed' },
+          z: 3
+        },
+        // 6) Dynamic upper threshold — RED dashed (user-specified)
+        {
+          name: '动态上限', type: 'line', data: hi,
+          showSymbol: false, smooth: true,
+          lineStyle: { color: '#ef4444', width: 1.8, type: 'dashed' },
+          z: 3
+        },
+      ]
+    };
+  }
+
+  // ---------- Early-warning badge ----------
+  function prettyDuration(mins) {
+    if (mins < 60) return `${mins} 分钟`;
+    const h = mins / 60;
+    if (h < 24) return `${h.toFixed(h < 10 ? 1 : 0)} 小时`;
+    const d = h / 24;
+    return `${d.toFixed(1)} 天`;
+  }
+  function prettyTimestamp(iso, forceDay) {
+    const cleaned = iso.replace('T', ' ');
+    return forceDay ? cleaned.slice(5, 16) : cleaned.slice(11, 16);
+  }
+  function renderEarlyWarn(slotId, g) {
+    const slot = document.getElementById(slotId);
+    if (!g.dynamic_hit_t) { slot.innerHTML = ''; return; }
+    // When the gap spans >1 day, show date+time for clarity
+    const longGap = g.early_warning_minutes != null && g.early_warning_minutes >= 60 * 24;
+    const dyn = prettyTimestamp(g.dynamic_hit_t, longGap);
+    if (g.static_hit_t) {
+      const st = prettyTimestamp(g.static_hit_t, longGap);
+      slot.innerHTML = `<span class="earlywarn">
+          <span class="flash">⚡</span>
+          TimesFM 在 <b>${dyn}</b> 告警 → 传统死阈值要到 <b>${st}</b> 才触发，
+          <b style="color:#dcfce7">提前 ${prettyDuration(g.early_warning_minutes)}</b>
+        </span>`;
+    } else {
+      slot.innerHTML = `<span class="earlywarn miss">
+          <span class="flash">🔇</span>
+          TimesFM 在 <b>${dyn}</b> 告警 →
+          <b>传统死阈值在整个预测窗口内从未触发（漏报）</b>
+        </span>`;
+    }
+  }
+
+  // ---------- Sidebar open/close helpers ----------
+  const gridEl = document.querySelector('.grid');
+  function resizeCharts() { Object.values(charts).forEach(c => { try { c.resize(); } catch (e) {} }); }
+  function animateResize() {
+    // ride the CSS transition: resize every frame for smoothness, then final resize.
+    let start = performance.now();
+    const tick = (now) => {
+      resizeCharts();
+      if (now - start < 360) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+  function openSidebar() { gridEl.classList.add('sidebar-open'); animateResize(); }
+  function closeSidebar() {
+    gridEl.classList.remove('sidebar-open');
+    document.getElementById('side-body').innerHTML = '';
+    animateResize();
+  }
+
+  // ---------- Side panel: list mode ----------
+  let currentGid = null;
+  function renderAlertList(gid) {
+    currentGid = gid;
+    const cpuG = D.metrics.cpu.granularities[gid];
+    const latG = D.metrics.latency.granularities[gid];
+    const combined = [
+      ...cpuG.alerts.map(a => ({ ...a, metric: 'cpu', metricLabel: 'CPU 利用率', unit: '%' })),
+      ...latG.alerts.map(a => ({ ...a, metric: 'latency', metricLabel: '交易耗时 P95', unit: 'ms' })),
+    ].sort((a, b) => a.t.localeCompare(b.t));
+    const body = document.getElementById('side-body');
+    body.innerHTML = '';
+    const hint = document.createElement('div');
+    hint.className = 'hint-mini';
+    hint.innerHTML = '💡 点击图上红色 <b>pin</b> 或下列卡片查看告警详情';
+    body.appendChild(hint);
+    if (!combined.length) {
+      body.innerHTML += '<div class="none">当前视窗内无告警</div>';
+      return;
+    }
+    combined.forEach(a => {
+      const div = document.createElement('div');
+      div.className = 'alert' + (a.severity === 'critical' ? '' : ' warn');
+      div.innerHTML = `
+        <div class="row1">
+          <span class="tag">${a.severity === 'critical' ? '严重' : '警告'}</span>
+          <b>${a.metricLabel}</b>
+          <span class="t">${a.t.replace('T', ' ').slice(0, 16)}</span>
+        </div>
+        <div class="row2">${a.reason}</div>
+        <div class="row3">推断原因：<b>${a.probable_cause}</b></div>`;
+      div.addEventListener('click', () => showDetail(a));
+      body.appendChild(div);
+    });
+  }
+
+  // ---------- Side panel: detail mode ----------
+  function showDetail(a) {
+    const suggest = ACTIONS[a.probable_cause] || '采集 perf / logs / traces 进一步定位';
+    const d = document.getElementById('side-body');
+    const isStatic = !!a.isStatic;
+    const tagColor = isStatic ? '#f59e0b' : (a.severity === 'critical' ? '#ef4444' : '#f59e0b');
+    const tagBg = isStatic ? 'rgba(245,158,11,0.15)' : (a.severity === 'critical' ? 'rgba(239,68,68,0.15)' : 'rgba(245,158,11,0.15)');
+    const tagText = isStatic ? '死阈值' : (a.severity === 'critical' ? '严重' : '警告');
+    const obsColor = isStatic ? '#fcd34d' : (a.severity === 'critical' ? '#fca5a5' : '#fcd34d');
+    const expectRow = isStatic
+      ? `<dt>死阈值</dt><dd>${a.band_hi} ${a.unit || ''}（传统固定阈值）</dd>`
+      : `<dt>预期区间</dt><dd>[${a.band_lo}, ${a.band_hi}] ${a.unit || ''}</dd>`;
+    const metaText = isStatic
+      ? `${a.t.replace('T', ' ').slice(0, 16)}  ·  传统死阈值触发点`
+      : `${a.t.replace('T', ' ').slice(0, 16)}  ·  动态阈值告警 (debounce=2 点)`;
+    d.innerHTML = `
+      <div class="detail">
+        <button class="closebtn" id="close-detail" title="关闭">×</button>
+        <h4>
+          <span class="tag" style="padding:1px 7px;border-radius:3px;font-size:10.5px;background:${tagBg};color:${tagColor};font-weight:600;letter-spacing:0.3px">${tagText}</span>
+          ${a.metricLabel || '指标告警'}
+        </h4>
+        <div class="meta">${metaText}</div>
+        <dl class="kv">
+          <dt>告警方向</dt><dd>${a.direction}</dd>
+          <dt>观测值</dt><dd><b style="color:${obsColor}">${a.observed} ${a.unit || ''}</b></dd>
+          ${expectRow}
+          <dt>越界幅度</dt><dd>${a.delta} ${a.unit || ''}</dd>
+        </dl>
+        <div class="cause">🧠 <b>${isStatic ? '事件性质' : '推断原因'}</b><br/>${a.probable_cause}</div>
+        <div class="suggest">🛠 <b>建议动作</b><br/>${isStatic ? '对比左侧红色 pin — TimesFM 早已发出预警；应将死阈值降级为兜底，主告警切换到动态基线' : suggest}</div>
+      </div>`;
+    openSidebar();
+    document.getElementById('close-detail').addEventListener('click', closeSidebar);
+  }
+
+  // ---------- Header pill ----------
+  function updatePill(el, alerts) {
+    if (!alerts.length) { el.textContent = '正常'; el.className = 'pill ok'; return; }
+    const hasCrit = alerts.some(a => a.severity === 'critical');
+    el.textContent = (hasCrit ? '严重 · ' : '警告 · ') + alerts.length + ' 条告警';
+    el.className = 'pill ' + (hasCrit ? 'crit' : 'warn');
+  }
+
+  function panelMeta(metricId, gid) {
+    const m = D.metrics[metricId];
+    const g = m.granularities[gid];
+    const rule = g.rule;
+    const mins = parseInt(rule);
+    const humanize = (pts) => {
+      const total = pts * mins;
+      if (total >= 60) return `${pts} 点 × ${mins}min = ${Math.round(total / 60 * 10) / 10} 小时`;
+      return `${pts} 点 × ${mins}min = ${total} 分钟`;
+    };
+    return `📥 模型输入 ${humanize(g.context_len)}    ⟶    📤 模型预测 ${humanize(g.horizon)}    ⋅    origin = ${g.origin_iso.replace('T', ' ')}`;
+  }
+
+  // ---------- Main render ----------
+  function render(gid) {
+    // Sidebar starts collapsed; clicking a pin opens it.
+    closeSidebar();
+    currentGid = gid;
+
+    // Click handler for all pins (red dynamic + yellow static)
+    const bindClick = (chart, metricId, metricLabel, unit) => {
+      chart.off('click');
+      chart.on('click', params => {
+        if (params.componentType !== 'markPoint') return;
+        const name = params.name || '';
+        const g = D.metrics[metricId].granularities[gid];
+        const m = D.metrics[metricId];
+        if (name.startsWith('alert:')) {
+          const t = name.slice(6);
+          const a = g.alerts.find(x => x.t === t);
+          if (a) showDetail({ ...a, metricLabel, unit });
+        } else if (name.startsWith('static:')) {
+          const t = name.slice(7);
+          const hitIdx = g.horizon_times.indexOf(t);
+          if (hitIdx < 0) return;
+          const obs = g.truth[hitIdx];
+          // direction based on dynamic alert's direction
+          const firstAlert = g.alerts[0];
+          const isUpper = firstAlert && firstAlert.direction.includes('超过');
+          const threshold = isUpper ? m.static_upper : m.static_lower;
+          const delta = Math.round(Math.abs(obs - threshold) * 100) / 100;
+          const minsEarly = g.early_warning_minutes;
+          const earlyTxt = minsEarly != null
+            ? (minsEarly >= 60 ? `${Math.round(minsEarly/60)} 小时` : `${minsEarly} 分钟`)
+            : '—';
+          const staticDetail = {
+            t, observed: obs, band_lo: null, band_hi: threshold,
+            direction: `${isUpper ? '超过' : '跌破'}传统死阈值 (${threshold}${unit})`,
+            severity: 'critical', delta,
+            probable_cause: `传统死阈值被动触发 —— 观测值 ${obs}${unit} ${isUpper ? '超出' : '低于'}死阈值 ${delta}${unit}。TimesFM 在 ${g.dynamic_hit_t.replace('T',' ').slice(0,16)} 已发出早期预警，此时已晚 ${earlyTxt}`,
+            reason: `观测 ${obs}${unit} ${isUpper ? '超过' : '跌破'}死阈值 ${threshold}${unit}`,
+            metricLabel: metricLabel + '（死阈值告警）',
+            unit, isStatic: true,
+          };
+          showDetail(staticDetail);
+        }
+      });
+    };
+
+    panelOrder.forEach(key => {
+      const m = D.metrics[key];
+      if (!m) return;
+      const g = m.granularities[gid];
+      charts[key].setOption(optionFor(key, gid), true);
+      document.getElementById(`meta-${key}`).textContent = panelMeta(key, gid);
+      updatePill(document.getElementById(`pill-${key}`), g.alerts);
+      renderEarlyWarn(`ew-${key}`, g);
+      bindClick(charts[key], key, METRIC_LABELS_LONG[key] || m.label, METRIC_UNITS[key] || '');
+    });
+  }
+
+  render(D.default_granularity);
+})();
+</script>
+</body>
+</html>
